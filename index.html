@@ -1,22 +1,30 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <!-- TODO: Set the document title to the name of your application -->
-    <title>Lovable App</title>
-    <meta name="description" content="Lovable Generated Project" />
+    <title>Daily Progress & DSA Tracker</title>
+    <meta
+      name="description"
+      content="Personal daily checklist and DSA practice log with topic, difficulty, and confidence tracking."
+    />
     <meta name="author" content="Lovable" />
 
-    <!-- TODO: Update og:title to match your application name -->
-    <meta property="og:title" content="Lovable App" />
-    <meta property="og:description" content="Lovable Generated Project" />
+    <meta property="og:title" content="Daily Progress & DSA Tracker" />
+    <meta property="og:description" content="Track daily habits and DSA practice with stats, streaks, and confidence scores." />
     <meta property="og:type" content="website" />
     <meta property="og:image" content="https://lovable.dev/opengraph-image-p98pqg.png" />
 
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:site" content="@Lovable" />
     <meta name="twitter:image" content="https://lovable.dev/opengraph-image-p98pqg.png" />
+    <script>
+      // Apply theme before paint to avoid flash of light mode.
+      try {
+        const t = JSON.parse(localStorage.getItem("tracker:theme") || '"dark"');
+        document.documentElement.classList.toggle("dark", t !== "light");
+      } catch {}
+    </script>
   </head>
 
   <body>
