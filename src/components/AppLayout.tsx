@@ -1,0 +1,107 @@
+import { NavLink, Outlet } from "react-router-dom";
+import { LayoutDashboard, Code2, BarChart3, Moon, Sun, Activity } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { useTheme } from "@/hooks/use-theme";
+
+const navItems = [
+  { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
+  { to: "/dsa", label: "DSA Log", icon: Code2 },
+  { to: "/stats", label: "Stats", icon: BarChart3 },
+];
+
+const todayLabel = () =>
+  new Date().toLocaleDateString(undefined, {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+  });
+
+export default function AppLayout() {
+  const { theme, toggle } = useTheme();
+
+  return (
+    <div className="min-h-screen bg-background text-foreground">
+      <div className="flex min-h-screen">
+        {/* Sidebar — desktop */}
+        <aside className="hidden w-60 shrink-0 border-r border-sidebar-border bg-sidebar md:flex md:flex-col">
+          <div className="flex h-16 items-center gap-2 border-b border-sidebar-border px-5">
+            <div className="grid h-9 w-9 place-items-center rounded-lg gradient-primary shadow-elegant">
+              <Activity className="h-5 w-5 text-primary-foreground" />
+            </div>
+            <div className="flex flex-col leading-tight">
+              <span className="text-sm font-semibold">Progress</span>
+              <span className="text-xs text-muted-foreground">DSA Tracker</span>
+            </div>
+          </div>
+          <nav className="flex-1 space-y-1 p-3">
+            {navItems.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.end}
+                className={({ isActive }) =>
+                  cn(
+                    "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
+                    isActive
+                      ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                      : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
+                  )
+                }
+              >
+                <item.icon className="h-4 w-4" />
+                {item.label}
+              </NavLink>
+            ))}
+          </nav>
+          <div className="border-t border-sidebar-border p-3 text-xs text-muted-foreground">
+            <div>Local-first</div>
+            <div>Saved in your browser</div>
+          </div>
+        </aside>
+
+        <div className="flex min-w-0 flex-1 flex-col">
+          {/* Topbar */}
+          <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b bg-background/80 px-4 backdrop-blur md:px-8">
+            <div className="flex items-center gap-3">
+              <div className="grid h-9 w-9 place-items-center rounded-lg gradient-primary md:hidden">
+                <Activity className="h-5 w-5 text-primary-foreground" />
+              </div>
+              <div>
+                <h1 className="text-base font-semibold leading-tight">Daily Progress</h1>
+                <p className="text-xs text-muted-foreground">{todayLabel()}</p>
+              </div>
+            </div>
+            <Button variant="ghost" size="icon" onClick={toggle} aria-label="Toggle theme">
+              {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </Button>
+          </header>
+
+          <main className="flex-1 px-4 py-6 md:px-8 md:py-8">
+            <Outlet />
+          </main>
+
+          {/* Mobile bottom nav */}
+          <nav className="sticky bottom-0 z-20 flex justify-around border-t bg-background/95 py-2 backdrop-blur md:hidden">
+            {navItems.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.end}
+                className={({ isActive }) =>
+                  cn(
+                    "flex flex-col items-center gap-1 rounded-md px-4 py-1 text-xs",
+                    isActive ? "text-primary" : "text-muted-foreground",
+                  )
+                }
+              >
+                <item.icon className="h-5 w-5" />
+                {item.label}
+              </NavLink>
+            ))}
+          </nav>
+        </div>
+      </div>
+    </div>
+  );
+}
