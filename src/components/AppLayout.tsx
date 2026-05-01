@@ -1,13 +1,11 @@
 import { NavLink, Outlet } from "react-router-dom";
-import { LayoutDashboard, Code2, BarChart3, Moon, Sun, Activity } from "lucide-react";
+import { LayoutDashboard, Moon, Sun, Activity } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { useTheme } from "@/hooks/use-theme";
 
 const navItems = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
-  { to: "/dsa", label: "DSA Log", icon: Code2 },
-  { to: "/stats", label: "Stats", icon: BarChart3 },
 ];
 
 const todayLabel = () =>
@@ -31,7 +29,7 @@ export default function AppLayout() {
             </div>
             <div className="flex flex-col leading-tight">
               <span className="text-sm font-semibold">Progress</span>
-              <span className="text-xs text-muted-foreground">DSA Tracker</span>
+              <span className="text-xs text-muted-foreground">Learning Tracker</span>
             </div>
           </div>
           <nav className="flex-1 space-y-1 p-3">
