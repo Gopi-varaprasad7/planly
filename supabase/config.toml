@@ -1,1 +1,4 @@
 project_id = "swyarjariwgsfemsfwuq"
+
+[functions.generate-plan]
+verify_jwt = false
