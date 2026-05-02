@@ -25,9 +25,10 @@ import {
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
-import { plansRepo, subtasksRepo, todayISO, addDaysISO, daysBetween } from "@/lib/storage";
+import { plansRepo, subtasksRepo, addDaysISO } from "@/lib/storage";
 import { PLAN_CATEGORIES } from "@/lib/types";
 import { supabase } from "@/integrations/supabase/client";
+import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 interface CreatePlanDialogProps {
@@ -36,6 +37,7 @@ interface CreatePlanDialogProps {
 
 export function CreatePlanDialog({ trigger }: CreatePlanDialogProps) {
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState<string>("System Design");
@@ -71,13 +73,12 @@ export function CreatePlanDialog({ trigger }: CreatePlanDialogProps) {
       const startISO = format(startDate, "yyyy-MM-dd");
       const endISO = addDaysISO(startISO, duration - 1);
 
-      const plan = plansRepo.add({
+      const plan = await plansRepo.add({
         title: title.trim(),
         description: description.trim() || undefined,
         category,
         startDate: startISO,
         targetEndDate: endISO,
-        hue: Math.floor(Math.random() * 360),
       });
 
       if (useAI) {
@@ -94,7 +95,7 @@ export function CreatePlanDialog({ trigger }: CreatePlanDialogProps) {
 
         const subs = (data?.subtasks ?? []) as { day: number; title: string; details?: string }[];
         if (subs.length > 0) {
-          subtasksRepo.addMany(
+          await subtasksRepo.addMany(
             subs.map((s) => ({
               planId: plan.id,
               day: s.day,
@@ -110,6 +111,8 @@ export function CreatePlanDialog({ trigger }: CreatePlanDialogProps) {
         toast.success("Plan created. Add subtasks day by day.");
       }
 
+      qc.invalidateQueries({ queryKey: ["plans"] });
+      qc.invalidateQueries({ queryKey: ["subtasks", plan.id] });
       setOpen(false);
       reset();
       navigate(`/plans/${plan.id}`);
