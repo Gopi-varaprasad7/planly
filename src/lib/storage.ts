@@ -1,5 +1,7 @@
-// Typed localStorage data layer. Swap implementations later (e.g., REST client) without touching UI.
+// Supabase-backed data layer for the learning tracker.
+// All data is per-user and protected by RLS.
 
+import { supabase } from "@/integrations/supabase/client";
 import type {
   AdHocTask,
   DailyCompletion,
@@ -8,38 +10,7 @@ import type {
   Subtask,
 } from "./types";
 
-const KEYS = {
-  recurring: "tracker:recurring",
-  adhoc: "tracker:adhoc",
-  completions: "tracker:completions",
-  plans: "tracker:plans",
-  subtasks: "tracker:subtasks",
-  theme: "tracker:theme",
-} as const;
-
-function read<T>(key: string, fallback: T): T {
-  if (typeof window === "undefined") return fallback;
-  try {
-    const raw = window.localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function write<T>(key: string, value: T) {
-  try {
-    window.localStorage.setItem(key, JSON.stringify(value));
-    window.dispatchEvent(new CustomEvent("tracker:change", { detail: { key } }));
-  } catch {
-    /* noop */
-  }
-}
-
-export const uid = () =>
-  typeof crypto !== "undefined" && "randomUUID" in crypto
-    ? crypto.randomUUID()
-    : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+// ---------- helpers ----------
 
 export const todayISO = () => {
   const d = new Date();
@@ -60,211 +31,295 @@ export const daysBetween = (a: string, b: string) => {
   return Math.round(ms / 86400000);
 };
 
+async function uid(): Promise<string> {
+  const { data } = await supabase.auth.getUser();
+  if (!data.user) throw new Error("Not authenticated");
+  return data.user.id;
+}
+
+// ---------- mappers (DB row <-> domain) ----------
+
+const mapPlan = (r: any): Plan => ({
+  id: r.id,
+  title: r.title,
+  description: r.description ?? undefined,
+  category: r.category ?? undefined,
+  startDate: r.start_date,
+  targetEndDate: r.target_end_date,
+  status: r.status,
+  createdAt: r.created_at,
+  hue: r.hue ?? undefined,
+});
+
+const mapSubtask = (r: any): Subtask => ({
+  id: r.id,
+  planId: r.plan_id,
+  day: r.day,
+  title: r.title,
+  details: r.details ?? undefined,
+  completed: r.completed,
+  completedAt: r.completed_at ?? undefined,
+  createdAt: r.created_at,
+});
+
+const mapRecurring = (r: any): RecurringTask => ({
+  id: r.id,
+  title: r.title,
+  order: r.order,
+  createdAt: r.created_at,
+  archivedAt: r.archived_at ?? undefined,
+});
+
+const mapAdhoc = (r: any): AdHocTask => ({
+  id: r.id,
+  date: r.date,
+  title: r.title,
+  completed: r.completed,
+  completedAt: r.completed_at ?? undefined,
+});
+
+const mapCompletion = (r: any): DailyCompletion => ({
+  id: r.id,
+  date: r.date,
+  recurringTaskId: r.recurring_task_id,
+  completedAt: r.completed_at,
+});
+
 // ---------- Plans ----------
 
 export const plansRepo = {
-  list(): Plan[] {
-    return read<Plan[]>(KEYS.plans, []);
+  async list(): Promise<Plan[]> {
+    const { data, error } = await supabase
+      .from("plans")
+      .select("*")
+      .order("created_at", { ascending: false });
+    if (error) throw error;
+    return (data ?? []).map(mapPlan);
   },
-  get(id: string): Plan | undefined {
-    return this.list().find((p) => p.id === id);
+  async get(id: string): Promise<Plan | undefined> {
+    const { data, error } = await supabase.from("plans").select("*").eq("id", id).maybeSingle();
+    if (error) throw error;
+    return data ? mapPlan(data) : undefined;
   },
-  add(input: Omit<Plan, "id" | "createdAt" | "status"> & { status?: Plan["status"] }): Plan {
-    const all = this.list();
-    const plan: Plan = {
-      id: uid(),
-      createdAt: new Date().toISOString(),
-      status: input.status ?? "active",
-      ...input,
-    };
-    write(KEYS.plans, [plan, ...all]);
-    return plan;
+  async add(input: Omit<Plan, "id" | "createdAt" | "status"> & { status?: Plan["status"] }): Promise<Plan> {
+    const user_id = await uid();
+    const { data, error } = await supabase
+      .from("plans")
+      .insert({
+        user_id,
+        title: input.title,
+        description: input.description ?? null,
+        category: input.category ?? null,
+        start_date: input.startDate,
+        target_end_date: input.targetEndDate,
+        status: input.status ?? "active",
+      })
+      .select()
+      .single();
+    if (error) throw error;
+    return mapPlan(data);
   },
-  update(id: string, patch: Partial<Plan>) {
-    const all = this.list();
-    write(
-      KEYS.plans,
-      all.map((p) => (p.id === id ? { ...p, ...patch } : p)),
-    );
+  async update(id: string, patch: Partial<Plan>) {
+    const dbPatch: any = {};
+    if (patch.title !== undefined) dbPatch.title = patch.title;
+    if (patch.description !== undefined) dbPatch.description = patch.description ?? null;
+    if (patch.category !== undefined) dbPatch.category = patch.category ?? null;
+    if (patch.startDate !== undefined) dbPatch.start_date = patch.startDate;
+    if (patch.targetEndDate !== undefined) dbPatch.target_end_date = patch.targetEndDate;
+    if (patch.status !== undefined) dbPatch.status = patch.status;
+    const { error } = await supabase.from("plans").update(dbPatch).eq("id", id);
+    if (error) throw error;
   },
-  remove(id: string) {
-    write(KEYS.plans, this.list().filter((p) => p.id !== id));
-    // Also drop subtasks
-    write(KEYS.subtasks, subtasksRepo.all().filter((s) => s.planId !== id));
+  async remove(id: string) {
+    const { error } = await supabase.from("plans").delete().eq("id", id);
+    if (error) throw error;
   },
 };
 
 // ---------- Subtasks ----------
 
 export const subtasksRepo = {
-  all(): Subtask[] {
-    return read<Subtask[]>(KEYS.subtasks, []);
+  async forPlan(planId: string): Promise<Subtask[]> {
+    const { data, error } = await supabase
+      .from("subtasks")
+      .select("*")
+      .eq("plan_id", planId)
+      .order("day", { ascending: true })
+      .order("created_at", { ascending: true });
+    if (error) throw error;
+    return (data ?? []).map(mapSubtask);
   },
-  forPlan(planId: string): Subtask[] {
-    return this.all()
-      .filter((s) => s.planId === planId)
-      .sort((a, b) => a.day - b.day || a.createdAt.localeCompare(b.createdAt));
+  async add(input: Omit<Subtask, "id" | "createdAt" | "completed">): Promise<Subtask> {
+    const user_id = await uid();
+    const { data, error } = await supabase
+      .from("subtasks")
+      .insert({
+        user_id,
+        plan_id: input.planId,
+        day: input.day,
+        title: input.title,
+        details: input.details ?? null,
+      })
+      .select()
+      .single();
+    if (error) throw error;
+    return mapSubtask(data);
   },
-  add(input: Omit<Subtask, "id" | "createdAt" | "completed">): Subtask {
-    const all = this.all();
-    const s: Subtask = {
-      id: uid(),
-      createdAt: new Date().toISOString(),
-      completed: false,
-      ...input,
-    };
-    write(KEYS.subtasks, [...all, s]);
-    return s;
-  },
-  addMany(items: Omit<Subtask, "id" | "createdAt" | "completed">[]) {
-    const all = this.all();
-    const created: Subtask[] = items.map((input) => ({
-      id: uid(),
-      createdAt: new Date().toISOString(),
-      completed: false,
-      ...input,
+  async addMany(items: Omit<Subtask, "id" | "createdAt" | "completed">[]) {
+    if (items.length === 0) return [];
+    const user_id = await uid();
+    const rows = items.map((s) => ({
+      user_id,
+      plan_id: s.planId,
+      day: s.day,
+      title: s.title,
+      details: s.details ?? null,
     }));
-    write(KEYS.subtasks, [...all, ...created]);
-    return created;
+    const { data, error } = await supabase.from("subtasks").insert(rows).select();
+    if (error) throw error;
+    return (data ?? []).map(mapSubtask);
   },
-  update(id: string, patch: Partial<Subtask>) {
-    const all = this.all();
-    write(
-      KEYS.subtasks,
-      all.map((s) => (s.id === id ? { ...s, ...patch } : s)),
-    );
+  async update(id: string, patch: Partial<Subtask>) {
+    const dbPatch: any = {};
+    if (patch.title !== undefined) dbPatch.title = patch.title;
+    if (patch.details !== undefined) dbPatch.details = patch.details ?? null;
+    if (patch.day !== undefined) dbPatch.day = patch.day;
+    if (patch.completed !== undefined) {
+      dbPatch.completed = patch.completed;
+      dbPatch.completed_at = patch.completed ? new Date().toISOString() : null;
+    }
+    const { error } = await supabase.from("subtasks").update(dbPatch).eq("id", id);
+    if (error) throw error;
   },
-  toggle(id: string) {
-    const all = this.all();
-    write(
-      KEYS.subtasks,
-      all.map((s) =>
-        s.id === id
-          ? {
-              ...s,
-              completed: !s.completed,
-              completedAt: !s.completed ? new Date().toISOString() : undefined,
-            }
-          : s,
-      ),
-    );
+  async toggle(id: string, currentlyCompleted: boolean) {
+    await this.update(id, { completed: !currentlyCompleted });
   },
-  remove(id: string) {
-    write(KEYS.subtasks, this.all().filter((s) => s.id !== id));
-  },
-  removeForPlan(planId: string) {
-    write(KEYS.subtasks, this.all().filter((s) => s.planId !== planId));
+  async remove(id: string) {
+    const { error } = await supabase.from("subtasks").delete().eq("id", id);
+    if (error) throw error;
   },
 };
 
-// ---------- Daily habits (unchanged shape) ----------
+// ---------- Recurring habits ----------
 
 export const recurringRepo = {
-  list(): RecurringTask[] {
-    return read<RecurringTask[]>(KEYS.recurring, []).filter((t) => !t.archivedAt);
+  async list(): Promise<RecurringTask[]> {
+    const { data, error } = await supabase
+      .from("recurring_tasks")
+      .select("*")
+      .is("archived_at", null)
+      .order("order", { ascending: true });
+    if (error) throw error;
+    return (data ?? []).map(mapRecurring);
   },
-  add(title: string): RecurringTask {
-    const all = read<RecurringTask[]>(KEYS.recurring, []);
-    const task: RecurringTask = {
-      id: uid(),
-      title: title.trim(),
-      order: all.length,
-      createdAt: new Date().toISOString(),
-    };
-    write(KEYS.recurring, [...all, task]);
-    return task;
+  async add(title: string): Promise<RecurringTask> {
+    const user_id = await uid();
+    const existing = await this.list();
+    const { data, error } = await supabase
+      .from("recurring_tasks")
+      .insert({ user_id, title: title.trim(), order: existing.length })
+      .select()
+      .single();
+    if (error) throw error;
+    return mapRecurring(data);
   },
-  update(id: string, patch: Partial<RecurringTask>) {
-    const all = read<RecurringTask[]>(KEYS.recurring, []);
-    write(KEYS.recurring, all.map((t) => (t.id === id ? { ...t, ...patch } : t)));
-  },
-  remove(id: string) {
-    const all = read<RecurringTask[]>(KEYS.recurring, []);
-    write(KEYS.recurring, all.filter((t) => t.id !== id));
+  async remove(id: string) {
+    const { error } = await supabase.from("recurring_tasks").delete().eq("id", id);
+    if (error) throw error;
   },
 };
+
+// ---------- Daily completions ----------
 
 export const completionsRepo = {
-  forDate(date: string): DailyCompletion[] {
-    return read<DailyCompletion[]>(KEYS.completions, []).filter((c) => c.date === date);
+  async forDate(date: string): Promise<DailyCompletion[]> {
+    const { data, error } = await supabase
+      .from("daily_completions")
+      .select("*")
+      .eq("date", date);
+    if (error) throw error;
+    return (data ?? []).map(mapCompletion);
   },
-  all(): DailyCompletion[] {
-    return read<DailyCompletion[]>(KEYS.completions, []);
-  },
-  toggle(date: string, recurringTaskId: string) {
-    const all = read<DailyCompletion[]>(KEYS.completions, []);
-    const existing = all.find((c) => c.date === date && c.recurringTaskId === recurringTaskId);
+  async toggle(date: string, recurringTaskId: string) {
+    const user_id = await uid();
+    const { data: existing } = await supabase
+      .from("daily_completions")
+      .select("id")
+      .eq("date", date)
+      .eq("recurring_task_id", recurringTaskId)
+      .maybeSingle();
     if (existing) {
-      write(KEYS.completions, all.filter((c) => c.id !== existing.id));
+      await supabase.from("daily_completions").delete().eq("id", existing.id);
     } else {
-      write(KEYS.completions, [
-        ...all,
-        { id: uid(), date, recurringTaskId, completedAt: new Date().toISOString() },
-      ]);
+      await supabase.from("daily_completions").insert({
+        user_id,
+        date,
+        recurring_task_id: recurringTaskId,
+      });
     }
-  },
-  isDone(date: string, recurringTaskId: string) {
-    return read<DailyCompletion[]>(KEYS.completions, []).some(
-      (c) => c.date === date && c.recurringTaskId === recurringTaskId,
-    );
   },
 };
 
+// ---------- Ad-hoc tasks ----------
+
 export const adhocRepo = {
-  forDate(date: string): AdHocTask[] {
-    return read<AdHocTask[]>(KEYS.adhoc, []).filter((t) => t.date === date);
+  async forDate(date: string): Promise<AdHocTask[]> {
+    const { data, error } = await supabase
+      .from("adhoc_tasks")
+      .select("*")
+      .eq("date", date)
+      .order("created_at", { ascending: true });
+    if (error) throw error;
+    return (data ?? []).map(mapAdhoc);
   },
-  add(date: string, title: string): AdHocTask {
-    const all = read<AdHocTask[]>(KEYS.adhoc, []);
-    const task: AdHocTask = { id: uid(), date, title: title.trim(), completed: false };
-    write(KEYS.adhoc, [...all, task]);
-    return task;
+  async add(date: string, title: string): Promise<AdHocTask> {
+    const user_id = await uid();
+    const { data, error } = await supabase
+      .from("adhoc_tasks")
+      .insert({ user_id, date, title: title.trim() })
+      .select()
+      .single();
+    if (error) throw error;
+    return mapAdhoc(data);
   },
-  toggle(id: string) {
-    const all = read<AdHocTask[]>(KEYS.adhoc, []);
-    write(
-      KEYS.adhoc,
-      all.map((t) =>
-        t.id === id
-          ? {
-              ...t,
-              completed: !t.completed,
-              completedAt: !t.completed ? new Date().toISOString() : undefined,
-            }
-          : t,
-      ),
-    );
+  async toggle(id: string, currentlyCompleted: boolean) {
+    const { error } = await supabase
+      .from("adhoc_tasks")
+      .update({
+        completed: !currentlyCompleted,
+        completed_at: !currentlyCompleted ? new Date().toISOString() : null,
+      })
+      .eq("id", id);
+    if (error) throw error;
   },
-  remove(id: string) {
-    const all = read<AdHocTask[]>(KEYS.adhoc, []);
-    write(KEYS.adhoc, all.filter((t) => t.id !== id));
+  async remove(id: string) {
+    const { error } = await supabase.from("adhoc_tasks").delete().eq("id", id);
+    if (error) throw error;
   },
 };
 
 // ---------- Theme ----------
 
+const THEME_KEY = "tracker:theme";
 export const themeRepo = {
   get(): "dark" | "light" {
-    return read<"dark" | "light">(KEYS.theme, "dark");
+    if (typeof window === "undefined") return "dark";
+    return (window.localStorage.getItem(THEME_KEY) as "dark" | "light") ?? "dark";
   },
   set(t: "dark" | "light") {
-    write(KEYS.theme, t);
+    window.localStorage.setItem(THEME_KEY, t);
   },
 };
 
-// ---------- Plan helpers ----------
+// ---------- Plan progress ----------
 
 export interface PlanProgress {
   total: number;
   completed: number;
   percent: number;
-  /** How many days "should" have passed since startDate (cap at total duration). */
   expectedDay: number;
-  /** Total days in plan from startDate to targetEndDate inclusive. */
   durationDays: number;
-  /** Last completed subtask's day, or 0. */
   currentDay: number;
-  /** ahead/behind/on-track relative to expectedDay vs currentDay (by completed count). */
   pace: "ahead" | "on-track" | "behind" | "not-started";
 }
 
@@ -276,12 +331,9 @@ export function planProgress(plan: Plan, subtasks: Subtask[]): PlanProgress {
   const durationDays = Math.max(1, daysBetween(plan.startDate, plan.targetEndDate) + 1);
   const elapsed = Math.max(0, daysBetween(plan.startDate, today) + 1);
   const expectedDay = Math.min(elapsed, durationDays);
-  const currentDay =
-    subtasks
-      .filter((s) => s.completed)
-      .reduce((max, s) => Math.max(max, s.day), 0) || 0;
+  const currentDay = subtasks.filter((s) => s.completed).reduce((m, s) => Math.max(m, s.day), 0);
 
-  let pace: PlanProgress["pace"] = "on-track";
+  let pace: PlanProgress["pace"];
   if (completed === 0 && expectedDay <= 1) pace = "not-started";
   else {
     const expectedCompleted = total > 0 ? Math.round((expectedDay / durationDays) * total) : 0;
@@ -292,5 +344,3 @@ export function planProgress(plan: Plan, subtasks: Subtask[]): PlanProgress {
 
   return { total, completed, percent, expectedDay, durationDays, currentDay, pace };
 }
-
-export const STORAGE_KEYS = KEYS;

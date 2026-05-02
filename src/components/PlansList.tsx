@@ -1,8 +1,8 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Link } from "react-router-dom";
-import { ArrowRight, Calendar, Target } from "lucide-react";
-import { useTrackerStore } from "@/hooks/use-tracker-store";
+import { ArrowRight, Calendar, Target, Loader2 } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
 import { plansRepo, planProgress, subtasksRepo, todayISO, daysBetween } from "@/lib/storage";
 import { ProgressRing } from "@/components/ProgressRing";
 import { cn } from "@/lib/utils";
@@ -23,7 +23,10 @@ const paceLabel: Record<string, string> = {
 };
 
 function PlanCard({ plan }: { plan: Plan }) {
-  const subs = useTrackerStore(() => subtasksRepo.forPlan(plan.id));
+  const { data: subs = [] } = useQuery({
+    queryKey: ["subtasks", plan.id],
+    queryFn: () => subtasksRepo.forPlan(plan.id),
+  });
   const prog = planProgress(plan, subs);
   const today = todayISO();
   const daysLeft = daysBetween(today, plan.targetEndDate);
@@ -78,8 +81,22 @@ function PlanCard({ plan }: { plan: Plan }) {
 }
 
 export function PlansList() {
-  const plans = useTrackerStore(() => plansRepo.list());
-  const active = plans.filter((p) => p.status !== "archived");
+  const { data: plans, isLoading } = useQuery({
+    queryKey: ["plans"],
+    queryFn: () => plansRepo.list(),
+  });
+
+  if (isLoading) {
+    return (
+      <Card className="shadow-card">
+        <CardContent className="grid place-items-center py-12">
+          <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+        </CardContent>
+      </Card>
+    );
+  }
+
+  const active = (plans ?? []).filter((p) => p.status !== "archived");
 
   if (active.length === 0) {
     return (
