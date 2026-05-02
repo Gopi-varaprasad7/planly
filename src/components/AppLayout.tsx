@@ -18,6 +18,12 @@ const todayLabel = () =>
 
 export default function AppLayout() {
   const { theme, toggle } = useTheme();
+  const { user, signOut } = useAuth();
+  const displayName =
+    (user?.user_metadata?.display_name as string | undefined) ??
+    (user?.user_metadata?.full_name as string | undefined) ??
+    user?.email?.split("@")[0] ??
+    "";
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -54,8 +60,8 @@ export default function AppLayout() {
             ))}
           </nav>
           <div className="border-t border-sidebar-border p-3 text-xs text-muted-foreground">
-            <div>Local-first</div>
-            <div>Saved in your browser</div>
+            <div>Cloud-synced</div>
+            <div className="truncate">{user?.email ?? ""}</div>
           </div>
         </aside>
 
@@ -71,9 +77,19 @@ export default function AppLayout() {
                 <p className="text-xs text-muted-foreground">{todayLabel()}</p>
               </div>
             </div>
-            <Button variant="ghost" size="icon" onClick={toggle} aria-label="Toggle theme">
-              {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </Button>
+            <div className="flex items-center gap-1">
+              {displayName && (
+                <span className="hidden text-xs text-muted-foreground sm:inline mr-1">
+                  {displayName}
+                </span>
+              )}
+              <Button variant="ghost" size="icon" onClick={toggle} aria-label="Toggle theme">
+                {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              </Button>
+              <Button variant="ghost" size="icon" onClick={() => signOut()} aria-label="Sign out">
+                <LogOut className="h-4 w-4" />
+              </Button>
+            </div>
           </header>
 
           <main className="flex-1 px-4 py-6 md:px-8 md:py-8">
