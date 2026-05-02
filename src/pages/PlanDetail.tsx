@@ -1,7 +1,8 @@
 import { useNavigate, useParams } from "react-router-dom";
 import { useState } from "react";
 import { format } from "date-fns";
-import { ArrowLeft, Calendar, Target, Trash2, Pencil, Check, X } from "lucide-react";
+import { ArrowLeft, Calendar, Target, Trash2, Pencil, Check, X, Loader2 } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -19,7 +20,6 @@ import {
 } from "@/components/ui/alert-dialog";
 import { ProgressRing } from "@/components/ProgressRing";
 import { SubtaskList } from "@/components/SubtaskList";
-import { useTrackerStore } from "@/hooks/use-tracker-store";
 import { plansRepo, planProgress, subtasksRepo, todayISO, daysBetween } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -41,15 +41,48 @@ const paceLabel: Record<string, string> = {
 export default function PlanDetail() {
   const { id = "" } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const qc = useQueryClient();
 
-  const { plan, subs } = useTrackerStore(() => ({
-    plan: plansRepo.get(id),
-    subs: subtasksRepo.forPlan(id),
-  }));
+  const { data: plan, isLoading } = useQuery({
+    queryKey: ["plan", id],
+    queryFn: () => plansRepo.get(id),
+  });
+  const { data: subs = [] } = useQuery({
+    queryKey: ["subtasks", id],
+    queryFn: () => subtasksRepo.forPlan(id),
+    enabled: !!plan,
+  });
 
   const [editing, setEditing] = useState(false);
-  const [title, setTitle] = useState(plan?.title ?? "");
-  const [description, setDescription] = useState(plan?.description ?? "");
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+
+  const updateMut = useMutation({
+    mutationFn: (patch: { title: string; description?: string }) => plansRepo.update(id, patch),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["plan", id] });
+      qc.invalidateQueries({ queryKey: ["plans"] });
+      setEditing(false);
+      toast.success("Plan updated");
+    },
+  });
+
+  const deleteMut = useMutation({
+    mutationFn: () => plansRepo.remove(id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["plans"] });
+      toast.success("Plan deleted");
+      navigate("/");
+    },
+  });
+
+  if (isLoading) {
+    return (
+      <div className="grid place-items-center py-20">
+        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
 
   if (!plan) {
     return (
@@ -67,23 +100,18 @@ export default function PlanDetail() {
   const daysLeft = daysBetween(today, plan.targetEndDate);
   const hue = plan.hue ?? 239;
 
+  const startEdit = () => {
+    setTitle(plan.title);
+    setDescription(plan.description ?? "");
+    setEditing(true);
+  };
+
   const saveEdits = () => {
     if (!title.trim()) {
       toast.error("Title required");
       return;
     }
-    plansRepo.update(plan.id, {
-      title: title.trim(),
-      description: description.trim() || undefined,
-    });
-    setEditing(false);
-    toast.success("Plan updated");
-  };
-
-  const handleDelete = () => {
-    plansRepo.remove(plan.id);
-    toast.success("Plan deleted");
-    navigate("/");
+    updateMut.mutate({ title: title.trim(), description: description.trim() || undefined });
   };
 
   return (
@@ -113,7 +141,7 @@ export default function PlanDetail() {
                     <Button size="sm" onClick={saveEdits} className="gap-1">
                       <Check className="h-4 w-4" /> Save
                     </Button>
-                    <Button size="sm" variant="ghost" onClick={() => { setEditing(false); setTitle(plan.title); setDescription(plan.description ?? ""); }} className="gap-1">
+                    <Button size="sm" variant="ghost" onClick={() => setEditing(false)} className="gap-1">
                       <X className="h-4 w-4" /> Cancel
                     </Button>
                   </div>
@@ -160,7 +188,7 @@ export default function PlanDetail() {
               />
               {!editing && (
                 <div className="flex flex-col gap-1.5">
-                  <Button variant="outline" size="icon" onClick={() => setEditing(true)} aria-label="Edit">
+                  <Button variant="outline" size="icon" onClick={startEdit} aria-label="Edit">
                     <Pencil className="h-4 w-4" />
                   </Button>
                   <AlertDialog>
@@ -178,7 +206,10 @@ export default function PlanDetail() {
                       </AlertDialogHeader>
                       <AlertDialogFooter>
                         <AlertDialogCancel>Cancel</AlertDialogCancel>
-                        <AlertDialogAction onClick={handleDelete} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
+                        <AlertDialogAction
+                          onClick={() => deleteMut.mutate()}
+                          className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                        >
                           Delete
                         </AlertDialogAction>
                       </AlertDialogFooter>

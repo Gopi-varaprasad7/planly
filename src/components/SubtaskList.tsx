@@ -1,31 +1,42 @@
 import { useMemo, useState } from "react";
-import { Plus, Trash2, Pencil, Check, X, ChevronRight, ChevronDown } from "lucide-react";
+import { Plus, Trash2, Pencil, Check, X, ChevronRight, ChevronDown, Loader2 } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent } from "@/components/ui/card";
 import { subtasksRepo } from "@/lib/storage";
-import { useTrackerStore } from "@/hooks/use-tracker-store";
 import { cn } from "@/lib/utils";
 import type { Subtask } from "@/lib/types";
 
-interface SubtaskRowProps {
-  subtask: Subtask;
-}
-
-function SubtaskRow({ subtask }: SubtaskRowProps) {
+function SubtaskRow({ subtask }: { subtask: Subtask }) {
+  const qc = useQueryClient();
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(subtask.title);
   const [details, setDetails] = useState(subtask.details ?? "");
 
+  const invalidate = () => qc.invalidateQueries({ queryKey: ["subtasks", subtask.planId] });
+
+  const updateMut = useMutation({
+    mutationFn: (patch: Partial<Subtask>) => subtasksRepo.update(subtask.id, patch),
+    onSuccess: invalidate,
+  });
+  const toggleMut = useMutation({
+    mutationFn: () => subtasksRepo.toggle(subtask.id, subtask.completed),
+    onSuccess: invalidate,
+  });
+  const removeMut = useMutation({
+    mutationFn: () => subtasksRepo.remove(subtask.id),
+    onSuccess: invalidate,
+  });
+
   const save = () => {
     if (!title.trim()) return;
-    subtasksRepo.update(subtask.id, { title: title.trim(), details: details.trim() || undefined });
+    updateMut.mutate({ title: title.trim(), details: details.trim() || undefined });
     setEditing(false);
   };
-
   const cancel = () => {
     setTitle(subtask.title);
     setDetails(subtask.details ?? "");
@@ -35,16 +46,11 @@ function SubtaskRow({ subtask }: SubtaskRowProps) {
   const hasDetails = !!subtask.details;
 
   return (
-    <div
-      className={cn(
-        "group rounded-lg border bg-card transition-all",
-        subtask.completed && "opacity-70",
-      )}
-    >
+    <div className={cn("group rounded-lg border bg-card transition-all", subtask.completed && "opacity-70")}>
       <div className="flex items-start gap-3 px-3 py-2.5">
         <Checkbox
           checked={subtask.completed}
-          onCheckedChange={() => subtasksRepo.toggle(subtask.id)}
+          onCheckedChange={() => toggleMut.mutate()}
           className="mt-1 h-5 w-5"
         />
         <div className="flex w-12 shrink-0 flex-col items-center pt-0.5">
@@ -75,22 +81,14 @@ function SubtaskRow({ subtask }: SubtaskRowProps) {
             <button
               type="button"
               onClick={() => hasDetails && setExpanded((v) => !v)}
-              className={cn(
-                "block w-full text-left",
-                hasDetails ? "cursor-pointer" : "cursor-default",
-              )}
+              className={cn("block w-full text-left", hasDetails ? "cursor-pointer" : "cursor-default")}
             >
               <div className="flex items-center gap-1.5">
                 {hasDetails && (
                   expanded ? <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
                             : <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
                 )}
-                <span
-                  className={cn(
-                    "text-sm",
-                    subtask.completed && "text-muted-foreground line-through",
-                  )}
-                >
+                <span className={cn("text-sm", subtask.completed && "text-muted-foreground line-through")}>
                   {subtask.title}
                 </span>
               </div>
@@ -104,22 +102,10 @@ function SubtaskRow({ subtask }: SubtaskRowProps) {
         </div>
         {!editing && (
           <div className="flex shrink-0 gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7"
-              onClick={() => setEditing(true)}
-              aria-label="Edit"
-            >
+            <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setEditing(true)} aria-label="Edit">
               <Pencil className="h-3.5 w-3.5" />
             </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7"
-              onClick={() => subtasksRepo.remove(subtask.id)}
-              aria-label="Delete"
-            >
+            <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => removeMut.mutate()} aria-label="Delete">
               <Trash2 className="h-3.5 w-3.5 text-muted-foreground" />
             </Button>
           </div>
@@ -129,12 +115,13 @@ function SubtaskRow({ subtask }: SubtaskRowProps) {
   );
 }
 
-interface SubtaskListProps {
-  planId: string;
-}
+export function SubtaskList({ planId }: { planId: string }) {
+  const qc = useQueryClient();
+  const { data: subs = [], isLoading } = useQuery({
+    queryKey: ["subtasks", planId],
+    queryFn: () => subtasksRepo.forPlan(planId),
+  });
 
-export function SubtaskList({ planId }: SubtaskListProps) {
-  const subs = useTrackerStore(() => subtasksRepo.forPlan(planId));
   const [adding, setAdding] = useState(false);
   const [newTitle, setNewTitle] = useState("");
   const [newDetails, setNewDetails] = useState("");
@@ -146,23 +133,39 @@ export function SubtaskList({ planId }: SubtaskListProps) {
   );
   const [newDay, setNewDay] = useState(nextDay);
 
+  const addMut = useMutation({
+    mutationFn: () =>
+      subtasksRepo.add({
+        planId,
+        day: newDay || nextDay,
+        title: newTitle.trim(),
+        details: newDetails.trim() || undefined,
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["subtasks", planId] });
+      setNewTitle("");
+      setNewDetails("");
+      setNewDay((d) => d + 1);
+      setAdding(false);
+    },
+  });
+
   const filtered = subs.filter((s) =>
     filter === "all" ? true : filter === "done" ? s.completed : !s.completed,
   );
 
   const handleAdd = () => {
     if (!newTitle.trim()) return;
-    subtasksRepo.add({
-      planId,
-      day: newDay || nextDay,
-      title: newTitle.trim(),
-      details: newDetails.trim() || undefined,
-    });
-    setNewTitle("");
-    setNewDetails("");
-    setNewDay(nextDay + 1);
-    setAdding(false);
+    addMut.mutate();
   };
+
+  if (isLoading) {
+    return (
+      <div className="grid place-items-center py-10">
+        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
 
   if (subs.length === 0 && !adding) {
     return (
@@ -171,13 +174,7 @@ export function SubtaskList({ planId }: SubtaskListProps) {
           <p className="text-sm text-muted-foreground">
             No subtasks yet. Add the first day's task to get started.
           </p>
-          <Button
-            onClick={() => {
-              setNewDay(1);
-              setAdding(true);
-            }}
-            className="gap-2"
-          >
+          <Button onClick={() => { setNewDay(1); setAdding(true); }} className="gap-2">
             <Plus className="h-4 w-4" /> Add first task
           </Button>
         </CardContent>
@@ -208,10 +205,7 @@ export function SubtaskList({ planId }: SubtaskListProps) {
         <Button
           size="sm"
           variant="outline"
-          onClick={() => {
-            setNewDay(nextDay);
-            setAdding(true);
-          }}
+          onClick={() => { setNewDay(nextDay); setAdding(true); }}
           className="gap-1.5"
         >
           <Plus className="h-4 w-4" /> Add subtask
@@ -251,12 +245,8 @@ export function SubtaskList({ planId }: SubtaskListProps) {
               rows={2}
             />
             <div className="flex justify-end gap-2">
-              <Button variant="ghost" size="sm" onClick={() => setAdding(false)}>
-                Cancel
-              </Button>
-              <Button size="sm" onClick={handleAdd}>
-                Add
-              </Button>
+              <Button variant="ghost" size="sm" onClick={() => setAdding(false)}>Cancel</Button>
+              <Button size="sm" onClick={handleAdd} disabled={addMut.isPending}>Add</Button>
             </div>
           </CardContent>
         </Card>
@@ -267,9 +257,7 @@ export function SubtaskList({ planId }: SubtaskListProps) {
           <SubtaskRow key={s.id} subtask={s} />
         ))}
         {filtered.length === 0 && (
-          <p className="py-6 text-center text-sm text-muted-foreground">
-            No tasks match this filter.
-          </p>
+          <p className="py-6 text-center text-sm text-muted-foreground">No tasks match this filter.</p>
         )}
       </div>
     </div>

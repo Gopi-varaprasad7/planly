@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
-import { Plus, Settings2, Trash2, GripVertical } from "lucide-react";
+import { useState } from "react";
+import { Plus, Settings2, Trash2, GripVertical, Loader2 } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,56 +20,28 @@ import {
   recurringRepo,
   todayISO,
 } from "@/lib/storage";
-import { useTrackerStore } from "@/hooks/use-tracker-store";
 import { cn } from "@/lib/utils";
 
-function StreakStrip() {
-  const data = useTrackerStore(() => {
-    const recurring = recurringRepo.list();
-    const days: { date: string; pct: number; label: string }[] = [];
-    for (let i = 6; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
-      const iso = d.toISOString().slice(0, 10);
-      const recurringDone = recurring.filter((r) => completionsRepo.isDone(iso, r.id)).length;
-      const adhoc = adhocRepo.forDate(iso);
-      const adhocDone = adhoc.filter((a) => a.completed).length;
-      const total = recurring.length + adhoc.length;
-      const done = recurringDone + adhocDone;
-      const pct = total === 0 ? 0 : done / total;
-      days.push({
-        date: iso,
-        pct,
-        label: d.toLocaleDateString(undefined, { weekday: "short" })[0],
-      });
-    }
-    return days;
-  });
-
-  return (
-    <div className="flex items-end gap-1.5">
-      {data.map((d) => (
-        <div key={d.date} className="flex flex-col items-center gap-1.5">
-          <div className="relative h-16 w-6 overflow-hidden rounded-md bg-muted">
-            <div
-              className="absolute bottom-0 left-0 right-0 gradient-primary transition-all"
-              style={{ height: `${Math.max(d.pct * 100, d.pct > 0 ? 8 : 0)}%` }}
-            />
-          </div>
-          <span className="text-[10px] text-muted-foreground">{d.label}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 function RecurringSettings() {
-  const tasks = useTrackerStore(() => recurringRepo.list());
+  const qc = useQueryClient();
+  const { data: tasks = [] } = useQuery({
+    queryKey: ["recurring"],
+    queryFn: () => recurringRepo.list(),
+  });
   const [title, setTitle] = useState("");
+
+  const addMut = useMutation({
+    mutationFn: (t: string) => recurringRepo.add(t),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["recurring"] }),
+  });
+  const removeMut = useMutation({
+    mutationFn: (id: string) => recurringRepo.remove(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["recurring"] }),
+  });
 
   const add = () => {
     if (!title.trim()) return;
-    recurringRepo.add(title);
+    addMut.mutate(title);
     setTitle("");
   };
 
@@ -83,9 +56,7 @@ function RecurringSettings() {
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Recurring tasks</DialogTitle>
-          <DialogDescription>
-            These appear every day with fresh checkboxes.
-          </DialogDescription>
+          <DialogDescription>These appear every day with fresh checkboxes.</DialogDescription>
         </DialogHeader>
         <div className="flex gap-2">
           <Input
@@ -95,8 +66,7 @@ function RecurringSettings() {
             onKeyDown={(e) => e.key === "Enter" && add()}
           />
           <Button onClick={add} className="gap-1.5">
-            <Plus className="h-4 w-4" />
-            Add
+            <Plus className="h-4 w-4" /> Add
           </Button>
         </div>
         <ul className="space-y-2">
@@ -106,20 +76,12 @@ function RecurringSettings() {
             </li>
           )}
           {tasks.map((t) => (
-            <li
-              key={t.id}
-              className="flex items-center justify-between rounded-md border bg-card px-3 py-2"
-            >
+            <li key={t.id} className="flex items-center justify-between rounded-md border bg-card px-3 py-2">
               <div className="flex items-center gap-2">
                 <GripVertical className="h-4 w-4 text-muted-foreground" />
                 <span className="text-sm">{t.title}</span>
               </div>
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => recurringRepo.remove(t.id)}
-                aria-label="Remove"
-              >
+              <Button variant="ghost" size="icon" onClick={() => removeMut.mutate(t.id)} aria-label="Remove">
                 <Trash2 className="h-4 w-4 text-muted-foreground" />
               </Button>
             </li>
@@ -135,10 +97,9 @@ interface RowProps {
   done: boolean;
   onToggle: () => void;
   onRemove?: () => void;
-  badge?: string;
 }
 
-function TaskRow({ title, done, onToggle, onRemove, badge }: RowProps) {
+function TaskRow({ title, done, onToggle, onRemove }: RowProps) {
   return (
     <div
       className={cn(
@@ -147,19 +108,9 @@ function TaskRow({ title, done, onToggle, onRemove, badge }: RowProps) {
       )}
     >
       <Checkbox checked={done} onCheckedChange={onToggle} className="h-5 w-5" />
-      <span
-        className={cn(
-          "flex-1 text-sm transition-all",
-          done && "text-muted-foreground line-through",
-        )}
-      >
+      <span className={cn("flex-1 text-sm transition-all", done && "text-muted-foreground line-through")}>
         {title}
       </span>
-      {badge && (
-        <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-          {badge}
-        </span>
-      )}
       {onRemove && (
         <Button
           variant="ghost"
@@ -176,25 +127,48 @@ function TaskRow({ title, done, onToggle, onRemove, badge }: RowProps) {
 }
 
 export function DailyChecklist() {
+  const qc = useQueryClient();
   const date = todayISO();
   const [adhocTitle, setAdhocTitle] = useState("");
 
-  const { recurring, adhoc, doneSet, percent } = useTrackerStore(() => {
-    const recurring = recurringRepo.list();
-    const adhoc = adhocRepo.forDate(date);
-    const doneSet = new Set(completionsRepo.forDate(date).map((c) => c.recurringTaskId));
-    const total = recurring.length + adhoc.length;
-    const done = doneSet.size + adhoc.filter((a) => a.completed).length;
-    const percent = total === 0 ? 0 : done / total;
-    return { recurring, adhoc, doneSet, percent };
+  const { data: recurring = [], isLoading: rLoading } = useQuery({
+    queryKey: ["recurring"],
+    queryFn: () => recurringRepo.list(),
+  });
+  const { data: completions = [] } = useQuery({
+    queryKey: ["completions", date],
+    queryFn: () => completionsRepo.forDate(date),
+  });
+  const { data: adhoc = [], isLoading: aLoading } = useQuery({
+    queryKey: ["adhoc", date],
+    queryFn: () => adhocRepo.forDate(date),
   });
 
+  const toggleCompletion = useMutation({
+    mutationFn: (id: string) => completionsRepo.toggle(date, id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["completions", date] }),
+  });
+  const toggleAdhoc = useMutation({
+    mutationFn: ({ id, done }: { id: string; done: boolean }) => adhocRepo.toggle(id, done),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["adhoc", date] }),
+  });
+  const addAdhocMut = useMutation({
+    mutationFn: (t: string) => adhocRepo.add(date, t),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["adhoc", date] }),
+  });
+  const removeAdhocMut = useMutation({
+    mutationFn: (id: string) => adhocRepo.remove(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["adhoc", date] }),
+  });
+
+  const doneSet = new Set(completions.map((c) => c.recurringTaskId));
   const total = recurring.length + adhoc.length;
   const completed = doneSet.size + adhoc.filter((a) => a.completed).length;
+  const percent = total === 0 ? 0 : completed / total;
 
   const addAdhoc = () => {
     if (!adhocTitle.trim()) return;
-    adhocRepo.add(date, adhocTitle);
+    addAdhocMut.mutate(adhocTitle);
     setAdhocTitle("");
   };
 
@@ -213,14 +187,16 @@ export function DailyChecklist() {
         <div className="grid gap-6 md:grid-cols-[auto_1fr]">
           <div className="flex flex-col items-center gap-4">
             <ProgressRing value={percent} sublabel={`${completed}/${total}`} />
-            <div className="flex flex-col items-center gap-2">
-              <span className="text-xs text-muted-foreground">Last 7 days</span>
-              <StreakStrip />
-            </div>
           </div>
 
           <div className="space-y-4">
-            {total === 0 && (
+            {(rLoading || aLoading) && (
+              <div className="grid place-items-center py-6">
+                <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+              </div>
+            )}
+
+            {!rLoading && !aLoading && total === 0 && (
               <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
                 Add a recurring task or a quick to-do to get started.
               </div>
@@ -236,7 +212,7 @@ export function DailyChecklist() {
                     key={t.id}
                     title={t.title}
                     done={doneSet.has(t.id)}
-                    onToggle={() => completionsRepo.toggle(date, t.id)}
+                    onToggle={() => toggleCompletion.mutate(t.id)}
                   />
                 ))}
               </div>
@@ -251,8 +227,8 @@ export function DailyChecklist() {
                   key={t.id}
                   title={t.title}
                   done={t.completed}
-                  onToggle={() => adhocRepo.toggle(t.id)}
-                  onRemove={() => adhocRepo.remove(t.id)}
+                  onToggle={() => toggleAdhoc.mutate({ id: t.id, done: t.completed })}
+                  onRemove={() => removeAdhocMut.mutate(t.id)}
                 />
               ))}
               <div className="flex gap-2">
@@ -263,8 +239,7 @@ export function DailyChecklist() {
                   onKeyDown={(e) => e.key === "Enter" && addAdhoc()}
                 />
                 <Button onClick={addAdhoc} className="gap-1.5">
-                  <Plus className="h-4 w-4" />
-                  Add
+                  <Plus className="h-4 w-4" /> Add
                 </Button>
               </div>
             </div>
