@@ -30,6 +30,8 @@ import { PLAN_CATEGORIES } from "@/lib/types";
 import { supabase } from "@/integrations/supabase/client";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { useSubscription } from "@/hooks/use-subscription";
+import { useNavigate as useNav } from "react-router-dom";
 
 interface CreatePlanDialogProps {
   trigger?: React.ReactNode;
@@ -58,6 +60,8 @@ export function CreatePlanDialog({ trigger }: CreatePlanDialogProps) {
     setUseAI(true);
   };
 
+  const { tier, limits, canCreatePlan, canGenerateAi, canUseDuration } = useSubscription();
+
   const handleCreate = async () => {
     if (!title.trim()) {
       toast.error("Please enter a plan title");
@@ -65,6 +69,21 @@ export function CreatePlanDialog({ trigger }: CreatePlanDialogProps) {
     }
     if (duration < 1 || duration > 365) {
       toast.error("Duration must be between 1 and 365 days");
+      return;
+    }
+    if (!canCreatePlan) {
+      toast.error(`${tier === "free" ? "Free" : tier} plan limit reached. Upgrade for unlimited plans.`);
+      navigate("/pricing");
+      return;
+    }
+    if (!canUseDuration(duration)) {
+      toast.error(`Free plan supports up to ${limits.maxPlanDurationDays}-day plans. Upgrade for longer.`);
+      navigate("/pricing");
+      return;
+    }
+    if (useAI && !canGenerateAi) {
+      toast.error("Monthly AI generation limit reached. Upgrade for unlimited.");
+      navigate("/pricing");
       return;
     }
 
