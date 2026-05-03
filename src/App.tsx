@@ -8,6 +8,9 @@ import AppLayout from "@/components/AppLayout";
 import Dashboard from "@/pages/Dashboard";
 import PlanDetail from "@/pages/PlanDetail";
 import AuthPage from "@/pages/Auth";
+import Landing from "@/pages/Landing";
+import Pricing from "@/pages/Pricing";
+import Billing from "@/pages/Billing";
 import NotFound from "@/pages/NotFound";
 import { AuthProvider, useAuth } from "@/hooks/use-auth";
 
@@ -34,6 +37,7 @@ const App = () => (
       <BrowserRouter>
         <AuthProvider>
           <Routes>
+            <Route path="/" element={<Landing />} />
             <Route path="/auth" element={<AuthPage />} />
             <Route
               element={
@@ -42,10 +46,12 @@ const App = () => (
                 </ProtectedRoute>
               }
             >
-              <Route path="/" element={<Dashboard />} />
-              <Route path="/plans/:id" element={<PlanDetail />} />
+              <Route path="/app" element={<Dashboard />} />
+              <Route path="/app/plans/:id" element={<PlanDetail />} />
+              <Route path="/app/billing" element={<Billing />} />
+              <Route path="/app/pricing" element={<Pricing />} />
             </Route>
-            {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
+            <Route path="/pricing" element={<Pricing />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </AuthProvider>
