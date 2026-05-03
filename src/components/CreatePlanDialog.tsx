@@ -115,7 +115,7 @@ export function CreatePlanDialog({ trigger }: CreatePlanDialogProps) {
       qc.invalidateQueries({ queryKey: ["subtasks", plan.id] });
       setOpen(false);
       reset();
-      navigate(`/plans/${plan.id}`);
+      navigate(`/app/plans/${plan.id}`);
     } catch (err: any) {
       console.error(err);
       toast.error(err?.message ?? "Failed to create plan");
