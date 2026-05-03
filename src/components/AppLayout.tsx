@@ -48,7 +48,7 @@ export default function AppLayout() {
               <Activity className='h-5 w-5 text-primary-foreground' />
             </div>
             <div className='flex flex-col leading-tight'>
-              <span className='text-sm font-semibold'>Roadmapr</span>
+              <span className='text-sm font-semibold'>Planly</span>
               <span className='text-xs text-muted-foreground'>
                 Learning coach
               </span>
