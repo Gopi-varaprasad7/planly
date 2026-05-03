@@ -31,7 +31,6 @@ import { supabase } from "@/integrations/supabase/client";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useSubscription } from "@/hooks/use-subscription";
-import { useNavigate as useNav } from "react-router-dom";
 
 interface CreatePlanDialogProps {
   trigger?: React.ReactNode;
