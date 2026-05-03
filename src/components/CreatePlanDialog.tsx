@@ -122,6 +122,15 @@ export function CreatePlanDialog({ trigger }: CreatePlanDialogProps) {
               details: s.details,
             })),
           );
+          // Log AI generation for quota tracking
+          const { data: u } = await supabase.auth.getUser();
+          if (u.user) {
+            await supabase.from("ai_generations").insert({
+              user_id: u.user.id,
+              plan_id: plan.id,
+              kind: "plan",
+            });
+          }
           toast.success(`Plan created with ${subs.length} day-by-day tasks`);
         } else {
           toast.warning("Plan created, but AI returned no tasks. Add them manually.");
