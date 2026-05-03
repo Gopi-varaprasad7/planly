@@ -141,6 +141,8 @@ export function CreatePlanDialog({ trigger }: CreatePlanDialogProps) {
 
       qc.invalidateQueries({ queryKey: ["plans"] });
       qc.invalidateQueries({ queryKey: ["subtasks", plan.id] });
+      qc.invalidateQueries({ queryKey: ["active-plan-count"] });
+      qc.invalidateQueries({ queryKey: ["ai-generations-count"] });
       setOpen(false);
       reset();
       navigate(`/app/plans/${plan.id}`);
