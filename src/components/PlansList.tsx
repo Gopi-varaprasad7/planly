@@ -70,7 +70,7 @@ function PlanCard({ plan }: { plan: Plan }) {
         </div>
         <div className="mt-4 flex justify-end">
           <Button asChild variant="ghost" size="sm" className="gap-1">
-            <Link to={`/plans/${plan.id}`}>
+            <Link to={`/app/plans/${plan.id}`}>
               Open <ArrowRight className="h-4 w-4" />
             </Link>
           </Button>

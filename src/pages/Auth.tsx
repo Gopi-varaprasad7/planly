@@ -36,7 +36,7 @@ export default function AuthPage() {
       </div>
     );
   }
-  if (session) return <Navigate to="/" replace />;
+  if (session) return <Navigate to="/app" replace />;
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -50,7 +50,7 @@ export default function AuthPage() {
       toast.error(error.message);
       return;
     }
-    navigate("/", { replace: true });
+    navigate("/app", { replace: true });
   };
 
   const handleSignup = async (e: React.FormEvent) => {
@@ -60,7 +60,7 @@ export default function AuthPage() {
       email: signupEmail,
       password: signupPassword,
       options: {
-        emailRedirectTo: window.location.origin,
+        emailRedirectTo: `${window.location.origin}/app`,
         data: { display_name: signupName },
       },
     });
@@ -70,13 +70,13 @@ export default function AuthPage() {
       return;
     }
     toast.success("Account created — you're signed in!");
-    navigate("/", { replace: true });
+    navigate("/app", { replace: true });
   };
 
   const handleGoogle = async () => {
     setBusy(true);
     const result = await lovable.auth.signInWithOAuth("google", {
-      redirect_uri: window.location.origin,
+      redirect_uri: `${window.location.origin}/app`,
     });
     if (result.error) {
       setBusy(false);
@@ -84,7 +84,7 @@ export default function AuthPage() {
       return;
     }
     if (result.redirected) return; // browser will redirect
-    navigate("/", { replace: true });
+    navigate("/app", { replace: true });
   };
 
   return (

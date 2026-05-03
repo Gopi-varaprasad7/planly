@@ -30,6 +30,7 @@ import { PLAN_CATEGORIES } from "@/lib/types";
 import { supabase } from "@/integrations/supabase/client";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { useSubscription } from "@/hooks/use-subscription";
 
 interface CreatePlanDialogProps {
   trigger?: React.ReactNode;
@@ -58,6 +59,8 @@ export function CreatePlanDialog({ trigger }: CreatePlanDialogProps) {
     setUseAI(true);
   };
 
+  const { tier, limits, canCreatePlan, canGenerateAi, canUseDuration } = useSubscription();
+
   const handleCreate = async () => {
     if (!title.trim()) {
       toast.error("Please enter a plan title");
@@ -65,6 +68,21 @@ export function CreatePlanDialog({ trigger }: CreatePlanDialogProps) {
     }
     if (duration < 1 || duration > 365) {
       toast.error("Duration must be between 1 and 365 days");
+      return;
+    }
+    if (!canCreatePlan) {
+      toast.error(`${tier === "free" ? "Free" : tier} plan limit reached. Upgrade for unlimited plans.`);
+      navigate("/pricing");
+      return;
+    }
+    if (!canUseDuration(duration)) {
+      toast.error(`Free plan supports up to ${limits.maxPlanDurationDays}-day plans. Upgrade for longer.`);
+      navigate("/pricing");
+      return;
+    }
+    if (useAI && !canGenerateAi) {
+      toast.error("Monthly AI generation limit reached. Upgrade for unlimited.");
+      navigate("/pricing");
       return;
     }
 
@@ -103,6 +121,15 @@ export function CreatePlanDialog({ trigger }: CreatePlanDialogProps) {
               details: s.details,
             })),
           );
+          // Log AI generation for quota tracking
+          const { data: u } = await supabase.auth.getUser();
+          if (u.user) {
+            await supabase.from("ai_generations").insert({
+              user_id: u.user.id,
+              plan_id: plan.id,
+              kind: "plan",
+            });
+          }
           toast.success(`Plan created with ${subs.length} day-by-day tasks`);
         } else {
           toast.warning("Plan created, but AI returned no tasks. Add them manually.");
@@ -113,9 +140,11 @@ export function CreatePlanDialog({ trigger }: CreatePlanDialogProps) {
 
       qc.invalidateQueries({ queryKey: ["plans"] });
       qc.invalidateQueries({ queryKey: ["subtasks", plan.id] });
+      qc.invalidateQueries({ queryKey: ["active-plan-count"] });
+      qc.invalidateQueries({ queryKey: ["ai-generations-count"] });
       setOpen(false);
       reset();
-      navigate(`/plans/${plan.id}`);
+      navigate(`/app/plans/${plan.id}`);
     } catch (err: any) {
       console.error(err);
       toast.error(err?.message ?? "Failed to create plan");
