@@ -1,14 +1,11 @@
 import { useEffect } from "react";
-import { Link, Navigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { Activity, Sparkles, Calendar, BarChart3, Check, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useAuth } from "@/hooks/use-auth";
 import { PRICING, formatINR } from "@/lib/tiers";
 import { cn } from "@/lib/utils";
 
 export default function Landing() {
-  const { session, loading } = useAuth();
-
   useEffect(() => {
     document.title = "Roadmapr — AI-powered learning roadmap coach";
     const meta = document.querySelector('meta[name="description"]');
@@ -22,8 +19,6 @@ export default function Landing() {
     }
   }, []);
 
-  if (loading) return null;
-  if (session) return <Navigate to="/app" replace />;
 
   return (
     <div className="min-h-screen bg-background text-foreground">

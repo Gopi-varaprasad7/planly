@@ -4,30 +4,12 @@ import { Check, Loader2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PRICING, formatINR, type Tier } from "@/lib/tiers";
 import { cn } from "@/lib/utils";
-import { useAuth } from "@/hooks/use-auth";
 import { useSubscription } from "@/hooks/use-subscription";
-import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
-
-declare global {
-  interface Window { Razorpay: any }
-}
-
-function loadRazorpay(): Promise<boolean> {
-  return new Promise((resolve) => {
-    if (window.Razorpay) return resolve(true);
-    const s = document.createElement("script");
-    s.src = "https://checkout.razorpay.com/v1/checkout.js";
-    s.onload = () => resolve(true);
-    s.onerror = () => resolve(false);
-    document.body.appendChild(s);
-  });
-}
 
 export default function Pricing() {
   const navigate = useNavigate();
-  const { session } = useAuth();
-  const { tier: currentTier, refetch } = useSubscription();
+  const { tier: currentTier } = useSubscription();
   const [busy, setBusy] = useState<Tier | null>(null);
 
   useEffect(() => {
@@ -35,67 +17,15 @@ export default function Pricing() {
   }, []);
 
   const handleSelect = async (tier: Tier) => {
-    if (!session) {
-      navigate("/auth");
-      return;
-    }
     if (tier === "free") {
       navigate("/app");
       return;
     }
-    if (tier === currentTier) {
-      navigate("/app/billing");
-      return;
-    }
-
     setBusy(tier);
-    try {
-      const ok = await loadRazorpay();
-      if (!ok) throw new Error("Could not load Razorpay");
-
-      const { data, error } = await supabase.functions.invoke("create-razorpay-order", {
-        body: { tier },
-      });
-      if (error) throw error;
-      if (data?.error) throw new Error(data.error);
-
-      const rzp = new window.Razorpay({
-        key: data.keyId,
-        amount: data.amount,
-        currency: data.currency,
-        order_id: data.orderId,
-        name: "Roadmapr",
-        description: `${tier === "pro" ? "Pro" : "Premium"} plan — 1 month`,
-        theme: { color: "#6366f1" },
-        handler: async (resp: any) => {
-          const { data: vData, error: vErr } = await supabase.functions.invoke(
-            "verify-razorpay-payment",
-            {
-              body: {
-                razorpay_order_id: resp.razorpay_order_id,
-                razorpay_payment_id: resp.razorpay_payment_id,
-                razorpay_signature: resp.razorpay_signature,
-                tier,
-              },
-            },
-          );
-          if (vErr || vData?.error) {
-            toast.error(vData?.error ?? "Payment verification failed");
-            return;
-          }
-          toast.success(`Welcome to ${tier === "pro" ? "Pro" : "Premium"}!`);
-          await refetch();
-          navigate("/app/billing");
-        },
-        modal: { ondismiss: () => setBusy(null) },
-      });
-      rzp.open();
-    } catch (e: any) {
-      console.error(e);
-      toast.error(e?.message ?? "Failed to start checkout");
-    } finally {
+    setTimeout(() => {
       setBusy(null);
-    }
+      toast.info("Demo mode — payments are disabled.");
+    }, 400);
   };
 
   return (
