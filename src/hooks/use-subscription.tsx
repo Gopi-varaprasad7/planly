@@ -2,7 +2,7 @@
 import { TIER_LIMITS, type Tier } from "@/lib/tiers";
 
 export function useSubscription() {
-  const tier: Tier = "pro";
+  const tier = "pro" as Tier;
   return {
     loading: false,
     subscription: {
