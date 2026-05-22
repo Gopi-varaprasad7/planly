@@ -1,48 +1,40 @@
-import { createContext, useContext, useEffect, useState, ReactNode } from "react";
-import type { Session, User } from "@supabase/supabase-js";
-import { supabase } from "@/integrations/supabase/client";
+// Demo-mode auth stub. No real authentication — always returns a fake session.
+import { createContext, useContext, ReactNode } from "react";
+
+interface FakeUser {
+  id: string;
+  email: string;
+  user_metadata: { display_name?: string; full_name?: string };
+}
 
 interface AuthContextValue {
-  session: Session | null;
-  user: User | null;
+  session: { user: FakeUser } | null;
+  user: FakeUser | null;
   loading: boolean;
   signOut: () => Promise<void>;
 }
 
+const demoUser: FakeUser = {
+  id: "demo-user",
+  email: "demo@example.com",
+  user_metadata: { display_name: "Demo" },
+};
+
 const AuthContext = createContext<AuthContextValue>({
-  session: null,
-  user: null,
-  loading: true,
+  session: { user: demoUser },
+  user: demoUser,
+  loading: false,
   signOut: async () => {},
 });
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [session, setSession] = useState<Session | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    // Set up listener FIRST
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, s) => {
-      setSession(s);
-      setLoading(false);
-    });
-    // Then read existing session
-    supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session);
-      setLoading(false);
-    });
-    return () => subscription.unsubscribe();
-  }, []);
-
   return (
     <AuthContext.Provider
       value={{
-        session,
-        user: session?.user ?? null,
-        loading,
-        signOut: async () => {
-          await supabase.auth.signOut();
-        },
+        session: { user: demoUser },
+        user: demoUser,
+        loading: false,
+        signOut: async () => {},
       }}
     >
       {children}

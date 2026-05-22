@@ -5,12 +5,11 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { useSubscription } from "@/hooks/use-subscription";
-import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { useState } from "react";
 
 export default function Billing() {
-  const { tier, subscription, limits, usage, refetch, loading } = useSubscription();
+  const { tier, subscription, limits, usage, loading } = useSubscription();
   const [busy, setBusy] = useState(false);
 
   if (loading) {
@@ -22,16 +21,11 @@ export default function Billing() {
   }
 
   const handleCancel = async () => {
-    if (!confirm("Cancel at end of current period? You'll keep access until then.")) return;
     setBusy(true);
-    const { error, data } = await supabase.functions.invoke("cancel-subscription", { body: {} });
-    setBusy(false);
-    if (error || data?.error) {
-      toast.error(data?.error ?? "Failed to cancel");
-      return;
-    }
-    toast.success("Subscription will cancel at period end");
-    refetch();
+    setTimeout(() => {
+      setBusy(false);
+      toast.success("Demo mode — no real subscription to cancel.");
+    }, 400);
   };
 
   return (

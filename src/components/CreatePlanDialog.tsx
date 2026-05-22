@@ -27,10 +27,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { cn } from "@/lib/utils";
 import { plansRepo, subtasksRepo, addDaysISO } from "@/lib/storage";
 import { PLAN_CATEGORIES } from "@/lib/types";
-import { supabase } from "@/integrations/supabase/client";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { useSubscription } from "@/hooks/use-subscription";
 
 interface CreatePlanDialogProps {
   trigger?: React.ReactNode;
@@ -59,8 +57,6 @@ export function CreatePlanDialog({ trigger }: CreatePlanDialogProps) {
     setUseAI(true);
   };
 
-  const { tier, limits, canCreatePlan, canGenerateAi, canUseDuration } = useSubscription();
-
   const handleCreate = async () => {
     if (!title.trim()) {
       toast.error("Please enter a plan title");
@@ -68,21 +64,6 @@ export function CreatePlanDialog({ trigger }: CreatePlanDialogProps) {
     }
     if (duration < 1 || duration > 365) {
       toast.error("Duration must be between 1 and 365 days");
-      return;
-    }
-    if (!canCreatePlan) {
-      toast.error(`${tier === "free" ? "Free" : tier} plan limit reached. Upgrade for unlimited plans.`);
-      navigate("/pricing");
-      return;
-    }
-    if (!canUseDuration(duration)) {
-      toast.error(`Free plan supports up to ${limits.maxPlanDurationDays}-day plans. Upgrade for longer.`);
-      navigate("/pricing");
-      return;
-    }
-    if (useAI && !canGenerateAi) {
-      toast.error("Monthly AI generation limit reached. Upgrade for unlimited.");
-      navigate("/pricing");
       return;
     }
 
@@ -100,48 +81,21 @@ export function CreatePlanDialog({ trigger }: CreatePlanDialogProps) {
       });
 
       if (useAI) {
-        const { data, error } = await supabase.functions.invoke("generate-plan", {
-          body: {
-            topic: title.trim() + (description ? ` — ${description}` : ""),
-            durationDays: duration,
-            level,
-          },
-        });
-
-        if (error) throw error;
-        if (data?.error) throw new Error(data.error);
-
-        const subs = (data?.subtasks ?? []) as { day: number; title: string; details?: string }[];
-        if (subs.length > 0) {
-          await subtasksRepo.addMany(
-            subs.map((s) => ({
-              planId: plan.id,
-              day: s.day,
-              title: s.title,
-              details: s.details,
-            })),
-          );
-          // Log AI generation for quota tracking
-          const { data: u } = await supabase.auth.getUser();
-          if (u.user) {
-            await supabase.from("ai_generations").insert({
-              user_id: u.user.id,
-              plan_id: plan.id,
-              kind: "plan",
-            });
-          }
-          toast.success(`Plan created with ${subs.length} day-by-day tasks`);
-        } else {
-          toast.warning("Plan created, but AI returned no tasks. Add them manually.");
-        }
+        // Demo: generate placeholder day-by-day subtasks locally.
+        const subs = Array.from({ length: duration }, (_, i) => ({
+          planId: plan.id,
+          day: i + 1,
+          title: `Day ${i + 1}: ${title.trim()} — ${level} focus`,
+          details: description.trim() || undefined,
+        }));
+        await subtasksRepo.addMany(subs);
+        toast.success(`Plan created with ${subs.length} demo tasks`);
       } else {
         toast.success("Plan created. Add subtasks day by day.");
       }
 
       qc.invalidateQueries({ queryKey: ["plans"] });
       qc.invalidateQueries({ queryKey: ["subtasks", plan.id] });
-      qc.invalidateQueries({ queryKey: ["active-plan-count"] });
-      qc.invalidateQueries({ queryKey: ["ai-generations-count"] });
       setOpen(false);
       reset();
       navigate(`/app/plans/${plan.id}`);

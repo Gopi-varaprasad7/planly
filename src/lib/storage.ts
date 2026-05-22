@@ -1,7 +1,5 @@
-// Supabase-backed data layer for the learning tracker.
-// All data is per-user and protected by RLS.
+// Local-only data layer (demo mode). All data persists in localStorage.
 
-import { supabase } from "@/integrations/supabase/client";
 import type {
   AdHocTask,
   DailyCompletion,
@@ -10,7 +8,7 @@ import type {
   Subtask,
 } from "./types";
 
-// ---------- helpers ----------
+// ---------- date helpers ----------
 
 export const todayISO = () => {
   const d = new Date();
@@ -31,108 +29,65 @@ export const daysBetween = (a: string, b: string) => {
   return Math.round(ms / 86400000);
 };
 
-async function uid(): Promise<string> {
-  const { data } = await supabase.auth.getUser();
-  if (!data.user) throw new Error("Not authenticated");
-  return data.user.id;
-}
+// ---------- localStorage backend ----------
 
-// ---------- mappers (DB row <-> domain) ----------
+const KEYS = {
+  plans: "demo:plans",
+  subtasks: "demo:subtasks",
+  recurring: "demo:recurring",
+  adhoc: "demo:adhoc",
+  completions: "demo:completions",
+};
 
-const mapPlan = (r: any): Plan => ({
-  id: r.id,
-  title: r.title,
-  description: r.description ?? undefined,
-  category: r.category ?? undefined,
-  startDate: r.start_date,
-  targetEndDate: r.target_end_date,
-  status: r.status,
-  createdAt: r.created_at,
-  hue: r.hue ?? undefined,
-});
-
-const mapSubtask = (r: any): Subtask => ({
-  id: r.id,
-  planId: r.plan_id,
-  day: r.day,
-  title: r.title,
-  details: r.details ?? undefined,
-  completed: r.completed,
-  completedAt: r.completed_at ?? undefined,
-  createdAt: r.created_at,
-});
-
-const mapRecurring = (r: any): RecurringTask => ({
-  id: r.id,
-  title: r.title,
-  order: r.order,
-  createdAt: r.created_at,
-  archivedAt: r.archived_at ?? undefined,
-});
-
-const mapAdhoc = (r: any): AdHocTask => ({
-  id: r.id,
-  date: r.date,
-  title: r.title,
-  completed: r.completed,
-  completedAt: r.completed_at ?? undefined,
-});
-
-const mapCompletion = (r: any): DailyCompletion => ({
-  id: r.id,
-  date: r.date,
-  recurringTaskId: r.recurring_task_id,
-  completedAt: r.completed_at,
-});
+const read = <T,>(k: string): T[] => {
+  if (typeof window === "undefined") return [];
+  try {
+    return JSON.parse(window.localStorage.getItem(k) ?? "[]") as T[];
+  } catch {
+    return [];
+  }
+};
+const write = <T,>(k: string, v: T[]) => {
+  window.localStorage.setItem(k, JSON.stringify(v));
+};
+const uid = () =>
+  (globalThis.crypto?.randomUUID?.() ??
+    Math.random().toString(36).slice(2) + Date.now().toString(36));
+const nowISO = () => new Date().toISOString();
 
 // ---------- Plans ----------
 
 export const plansRepo = {
   async list(): Promise<Plan[]> {
-    const { data, error } = await supabase
-      .from("plans")
-      .select("*")
-      .order("created_at", { ascending: false });
-    if (error) throw error;
-    return (data ?? []).map(mapPlan);
+    return read<Plan>(KEYS.plans).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
   },
   async get(id: string): Promise<Plan | undefined> {
-    const { data, error } = await supabase.from("plans").select("*").eq("id", id).maybeSingle();
-    if (error) throw error;
-    return data ? mapPlan(data) : undefined;
+    return read<Plan>(KEYS.plans).find((p) => p.id === id);
   },
   async add(input: Omit<Plan, "id" | "createdAt" | "status"> & { status?: Plan["status"] }): Promise<Plan> {
-    const user_id = await uid();
-    const { data, error } = await supabase
-      .from("plans")
-      .insert({
-        user_id,
-        title: input.title,
-        description: input.description ?? null,
-        category: input.category ?? null,
-        start_date: input.startDate,
-        target_end_date: input.targetEndDate,
-        status: input.status ?? "active",
-      })
-      .select()
-      .single();
-    if (error) throw error;
-    return mapPlan(data);
+    const plan: Plan = {
+      id: uid(),
+      createdAt: nowISO(),
+      status: input.status ?? "active",
+      title: input.title,
+      description: input.description,
+      category: input.category,
+      startDate: input.startDate,
+      targetEndDate: input.targetEndDate,
+      hue: input.hue,
+    };
+    const all = read<Plan>(KEYS.plans);
+    all.push(plan);
+    write(KEYS.plans, all);
+    return plan;
   },
   async update(id: string, patch: Partial<Plan>) {
-    const dbPatch: any = {};
-    if (patch.title !== undefined) dbPatch.title = patch.title;
-    if (patch.description !== undefined) dbPatch.description = patch.description ?? null;
-    if (patch.category !== undefined) dbPatch.category = patch.category ?? null;
-    if (patch.startDate !== undefined) dbPatch.start_date = patch.startDate;
-    if (patch.targetEndDate !== undefined) dbPatch.target_end_date = patch.targetEndDate;
-    if (patch.status !== undefined) dbPatch.status = patch.status;
-    const { error } = await supabase.from("plans").update(dbPatch).eq("id", id);
-    if (error) throw error;
+    const all = read<Plan>(KEYS.plans).map((p) => (p.id === id ? { ...p, ...patch } : p));
+    write(KEYS.plans, all);
   },
   async remove(id: string) {
-    const { error } = await supabase.from("plans").delete().eq("id", id);
-    if (error) throw error;
+    write(KEYS.plans, read<Plan>(KEYS.plans).filter((p) => p.id !== id));
+    write(KEYS.subtasks, read<Subtask>(KEYS.subtasks).filter((s) => s.planId !== id));
   },
 };
 
@@ -140,63 +95,52 @@ export const plansRepo = {
 
 export const subtasksRepo = {
   async forPlan(planId: string): Promise<Subtask[]> {
-    const { data, error } = await supabase
-      .from("subtasks")
-      .select("*")
-      .eq("plan_id", planId)
-      .order("day", { ascending: true })
-      .order("created_at", { ascending: true });
-    if (error) throw error;
-    return (data ?? []).map(mapSubtask);
+    return read<Subtask>(KEYS.subtasks)
+      .filter((s) => s.planId === planId)
+      .sort((a, b) => a.day - b.day || (a.createdAt < b.createdAt ? -1 : 1));
   },
   async add(input: Omit<Subtask, "id" | "createdAt" | "completed">): Promise<Subtask> {
-    const user_id = await uid();
-    const { data, error } = await supabase
-      .from("subtasks")
-      .insert({
-        user_id,
-        plan_id: input.planId,
-        day: input.day,
-        title: input.title,
-        details: input.details ?? null,
-      })
-      .select()
-      .single();
-    if (error) throw error;
-    return mapSubtask(data);
+    const s: Subtask = {
+      id: uid(),
+      createdAt: nowISO(),
+      completed: false,
+      planId: input.planId,
+      day: input.day,
+      title: input.title,
+      details: input.details,
+    };
+    const all = read<Subtask>(KEYS.subtasks);
+    all.push(s);
+    write(KEYS.subtasks, all);
+    return s;
   },
   async addMany(items: Omit<Subtask, "id" | "createdAt" | "completed">[]) {
-    if (items.length === 0) return [];
-    const user_id = await uid();
-    const rows = items.map((s) => ({
-      user_id,
-      plan_id: s.planId,
-      day: s.day,
-      title: s.title,
-      details: s.details ?? null,
+    const all = read<Subtask>(KEYS.subtasks);
+    const added: Subtask[] = items.map((i) => ({
+      id: uid(),
+      createdAt: nowISO(),
+      completed: false,
+      ...i,
     }));
-    const { data, error } = await supabase.from("subtasks").insert(rows).select();
-    if (error) throw error;
-    return (data ?? []).map(mapSubtask);
+    write(KEYS.subtasks, [...all, ...added]);
+    return added;
   },
   async update(id: string, patch: Partial<Subtask>) {
-    const dbPatch: any = {};
-    if (patch.title !== undefined) dbPatch.title = patch.title;
-    if (patch.details !== undefined) dbPatch.details = patch.details ?? null;
-    if (patch.day !== undefined) dbPatch.day = patch.day;
-    if (patch.completed !== undefined) {
-      dbPatch.completed = patch.completed;
-      dbPatch.completed_at = patch.completed ? new Date().toISOString() : null;
-    }
-    const { error } = await supabase.from("subtasks").update(dbPatch).eq("id", id);
-    if (error) throw error;
+    const all = read<Subtask>(KEYS.subtasks).map((s) => {
+      if (s.id !== id) return s;
+      const next = { ...s, ...patch };
+      if (patch.completed !== undefined) {
+        next.completedAt = patch.completed ? nowISO() : undefined;
+      }
+      return next;
+    });
+    write(KEYS.subtasks, all);
   },
   async toggle(id: string, currentlyCompleted: boolean) {
     await this.update(id, { completed: !currentlyCompleted });
   },
   async remove(id: string) {
-    const { error } = await supabase.from("subtasks").delete().eq("id", id);
-    if (error) throw error;
+    write(KEYS.subtasks, read<Subtask>(KEYS.subtasks).filter((s) => s.id !== id));
   },
 };
 
@@ -204,28 +148,23 @@ export const subtasksRepo = {
 
 export const recurringRepo = {
   async list(): Promise<RecurringTask[]> {
-    const { data, error } = await supabase
-      .from("recurring_tasks")
-      .select("*")
-      .is("archived_at", null)
-      .order("order", { ascending: true });
-    if (error) throw error;
-    return (data ?? []).map(mapRecurring);
+    return read<RecurringTask>(KEYS.recurring)
+      .filter((t) => !t.archivedAt)
+      .sort((a, b) => a.order - b.order);
   },
   async add(title: string): Promise<RecurringTask> {
-    const user_id = await uid();
-    const existing = await this.list();
-    const { data, error } = await supabase
-      .from("recurring_tasks")
-      .insert({ user_id, title: title.trim(), order: existing.length })
-      .select()
-      .single();
-    if (error) throw error;
-    return mapRecurring(data);
+    const all = read<RecurringTask>(KEYS.recurring);
+    const t: RecurringTask = {
+      id: uid(),
+      title: title.trim(),
+      order: all.filter((x) => !x.archivedAt).length,
+      createdAt: nowISO(),
+    };
+    write(KEYS.recurring, [...all, t]);
+    return t;
   },
   async remove(id: string) {
-    const { error } = await supabase.from("recurring_tasks").delete().eq("id", id);
-    if (error) throw error;
+    write(KEYS.recurring, read<RecurringTask>(KEYS.recurring).filter((t) => t.id !== id));
   },
 };
 
@@ -233,30 +172,17 @@ export const recurringRepo = {
 
 export const completionsRepo = {
   async forDate(date: string): Promise<DailyCompletion[]> {
-    const { data, error } = await supabase
-      .from("daily_completions")
-      .select("*")
-      .eq("date", date);
-    if (error) throw error;
-    return (data ?? []).map(mapCompletion);
+    return read<DailyCompletion>(KEYS.completions).filter((c) => c.date === date);
   },
   async toggle(date: string, recurringTaskId: string) {
-    const user_id = await uid();
-    const { data: existing } = await supabase
-      .from("daily_completions")
-      .select("id")
-      .eq("date", date)
-      .eq("recurring_task_id", recurringTaskId)
-      .maybeSingle();
-    if (existing) {
-      await supabase.from("daily_completions").delete().eq("id", existing.id);
+    const all = read<DailyCompletion>(KEYS.completions);
+    const idx = all.findIndex((c) => c.date === date && c.recurringTaskId === recurringTaskId);
+    if (idx >= 0) {
+      all.splice(idx, 1);
     } else {
-      await supabase.from("daily_completions").insert({
-        user_id,
-        date,
-        recurring_task_id: recurringTaskId,
-      });
+      all.push({ id: uid(), date, recurringTaskId, completedAt: nowISO() });
     }
+    write(KEYS.completions, all);
   },
 };
 
@@ -264,37 +190,24 @@ export const completionsRepo = {
 
 export const adhocRepo = {
   async forDate(date: string): Promise<AdHocTask[]> {
-    const { data, error } = await supabase
-      .from("adhoc_tasks")
-      .select("*")
-      .eq("date", date)
-      .order("created_at", { ascending: true });
-    if (error) throw error;
-    return (data ?? []).map(mapAdhoc);
+    return read<AdHocTask>(KEYS.adhoc).filter((a) => a.date === date);
   },
   async add(date: string, title: string): Promise<AdHocTask> {
-    const user_id = await uid();
-    const { data, error } = await supabase
-      .from("adhoc_tasks")
-      .insert({ user_id, date, title: title.trim() })
-      .select()
-      .single();
-    if (error) throw error;
-    return mapAdhoc(data);
+    const a: AdHocTask = { id: uid(), date, title: title.trim(), completed: false };
+    const all = read<AdHocTask>(KEYS.adhoc);
+    write(KEYS.adhoc, [...all, a]);
+    return a;
   },
   async toggle(id: string, currentlyCompleted: boolean) {
-    const { error } = await supabase
-      .from("adhoc_tasks")
-      .update({
-        completed: !currentlyCompleted,
-        completed_at: !currentlyCompleted ? new Date().toISOString() : null,
-      })
-      .eq("id", id);
-    if (error) throw error;
+    const all = read<AdHocTask>(KEYS.adhoc).map((a) =>
+      a.id === id
+        ? { ...a, completed: !currentlyCompleted, completedAt: !currentlyCompleted ? nowISO() : undefined }
+        : a,
+    );
+    write(KEYS.adhoc, all);
   },
   async remove(id: string) {
-    const { error } = await supabase.from("adhoc_tasks").delete().eq("id", id);
-    if (error) throw error;
+    write(KEYS.adhoc, read<AdHocTask>(KEYS.adhoc).filter((a) => a.id !== id));
   },
 };
 
